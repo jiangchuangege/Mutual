@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.TextureView
 import android.view.View
 import androidx.media3.common.MediaItem
 import androidx.media3.effect.Contrast
@@ -12,7 +13,6 @@ import androidx.media3.effect.HslAdjustment
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -30,7 +30,6 @@ import expo.modules.kotlin.views.ExpoView
  *   2 = 增强 + 锐化去块（CAS 着色器，见 M1c）
  */
 class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
-  private val playerView = PlayerView(context)
   private val handler = Handler(Looper.getMainLooper())
   private var player: ExoPlayer? = null
   private var level = 0
@@ -44,11 +43,15 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
   /** 播放状态变化（正在播 / 暂停 / 缓冲） */
   private val onPlaybackState by EventDispatcher()
 
+  /** 视频画面层：必须用 TextureView —— GPU 后处理(setVideoEffects)输出不到 SurfaceView */
+  private val textureView = TextureView(context)
+  private val container = AspectRatioFrameLayout(context)
+
   init {
     layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-    playerView.useController = false
-    playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-    addView(playerView)
+    container.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    container.addView(textureView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    addView(container, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     startTicker()
   }
 
@@ -62,8 +65,23 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
   }
 
   fun setEnhanceLevel(next: Int) {
-    level = next.coerceIn(0, 2)
-    applyEffects()
+    val clamped = next.coerceIn(0, 2)
+    if (clamped == level) return
+    level = clamped
+    /*
+     * REBUILD_ON_LEVEL：直接改 effect 列表在部分机型上会让视频管线停在上一帧
+     * （表现为"切档之后画面不动"）。这里干脆重建播放器再喂同一个地址，最稳。
+     */
+    try {
+      val uri = currentUri
+      player?.release()
+      player = null
+      
+      currentUri = null
+      if (uri != null) setUri(uri)
+    } catch (err: Throwable) {
+      applyEffects()
+    }
   }
 
   fun play() {
@@ -135,7 +153,7 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
       .build()
     val exo = ExoPlayer.Builder(context).setLoadControl(loadControl).build()
     player = exo
-    playerView.player = exo
+    exo.setVideoTextureView(textureView)
     exo.addListener(object : androidx.media3.common.Player.Listener {
       override fun onPlaybackStateChanged(state: Int) {
         onPlaybackState(mapOf("state" to state, "playing" to exo.isPlaying))
@@ -177,7 +195,7 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
     handler.removeCallbacksAndMessages(null)
     player?.release()
     player = null
-    playerView.player = null
+    
     super.onDetachedFromWindow()
   }
 }
