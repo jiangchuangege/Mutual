@@ -234,6 +234,8 @@ function MoviePlayerInner({
   const lastSeqRef = useRef<{ roomId?: string; seq: number; action?: string; pos?: number }>({ seq: -1 });
   /** 连续多少次「房间不可播」（见 PAUSE_HYSTERESIS） */
   const notPlayableTicks = useRef(0);
+  /** 这台播放器是否曾经处在房间里（决定"房间消失时"要不要停） */
+  const hadSyncRef = useRef(false);
   syncStuckRef.current = syncStuck;
   /** 卡顿累计时间：应该播却没往前走超过 3 秒就报一次（房间页据此自动换源） */
   const stalledMs = useRef(0);
@@ -315,7 +317,7 @@ function MoviePlayerInner({
              * 给 12 秒宽限期：这段窗口里一律不算卡顿。
              */
             const lastTouch = Math.max(lastSeekAt.current, lastAskRef.current ? lastAskRef.current.at : 0);
-            if (Date.now() - lastTouch < 12_000) {
+            if (Date.now() - lastTouch < 25_000) {
               stalledMs.current = 0;
             } else {
               stalledMs.current += 700;
@@ -345,8 +347,14 @@ function MoviePlayerInner({
          * 以前这里直接 return —— 于是播放器再也没人管，**影片继续播**、页面也不切走
          * （用户实测："点了结束观影影视还不停"）。现在没房间就立刻停。
          */
+        /*
+         * LOCAL_PLAY_NO_TOUCH：**本地一个人看片（详情页）根本没有 sync**。
+         * 上一版我让"没有 sync 就暂停"，结果本地播放被每个 tick 暂停一次 ——
+         * 用户看到的就是"一个人看片进度条一直停"。只有"本来在房间里、
+         * 房间随后没了"（结束观影/解散）才该停。
+         */
         if (!sync) {
-          if (isPlaying) {
+          if (hadSyncRef.current && isPlaying) {
             try {
               player.pause();
             } catch {
@@ -355,6 +363,7 @@ function MoviePlayerInner({
           }
           return;
         }
+        hadSyncRef.current = true;
 
         // 同步校准
         /*
@@ -993,7 +1002,7 @@ function MoviePlayerInner({
      * 12 秒一到就判成源太慢 → 自动换源 → 又缓冲 → 用户看到"快进后自己换源/一直加载"。
      */
     const touched = Math.max(lastSeekAt.current, lastAskRef.current ? lastAskRef.current.at : 0);
-    const wait = Math.max(1500, 12_000 - (Date.now() - touched));
+    const wait = Math.max(1500, 25_000 - (Date.now() - touched));
     const timer = setTimeout(() => {
       setSlowSource(true);
       onStallRef.current?.();

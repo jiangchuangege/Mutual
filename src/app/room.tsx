@@ -286,6 +286,8 @@ export default function RoomScreen() {
   const currentProbe = probes.find((p) => p.url === room?.sourceUrl);
 
   /** 换到"下一个"源：按测速排序后往后走（也就是越换越快） */
+  /** 用户上一次手动拖动/快进的时间（见 SEEK_BLOCKS_SWITCH） */
+  const lastUserSeekAt = useRef(0);
   const switchSource = () => {
     if (!room || rankedAlternates.length < 2) return;
     const idxNow = Math.max(0, rankedAlternates.indexOf(room.sourceUrl ?? ''));
@@ -640,7 +642,10 @@ export default function RoomScreen() {
                     : undefined
                 }
                 danmaku={danmakuList}
-                onSeek={(sec) => store.seekRoom(sec)}
+                onSeek={(sec) => {
+                  lastUserSeekAt.current = Date.now();
+                  store.seekRoom(sec);
+                }}
                 onPosition={(pos, playing) => store.syncDevicePosition(pos, playing)}
                 /* 同步已恢复：跟随端的"被拽回 0:00"由 MoviePlayer 里的 SYNC_NO_ZERO_PULL 兜住 */
                 sync={playerSync ?? undefined}
