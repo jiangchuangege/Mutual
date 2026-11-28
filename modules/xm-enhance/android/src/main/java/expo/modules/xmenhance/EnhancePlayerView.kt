@@ -8,7 +8,6 @@ import android.view.TextureView
 import android.view.View
 import androidx.media3.common.MediaItem
 import androidx.media3.effect.Contrast
-import androidx.media3.effect.LanczosResample
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -120,11 +119,15 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
       )
       else -> listOf(
         /*
-         * M3：先 Lanczos 重采样到 1080p —— 用带负瓣的 Lanczos 核做上采样，
-         * 边缘比系统默认的双线性硬，观感就是"变大也变清"（这就是各家说的超分第一步）。
-         * 源本来就是 1080p 时它是 no-op，不浪费性能。
+         * SIZE_KEEP（真凶修正）：
+         * 之前这里放了 LanczosResample 把画面重采样到 1920x1080 —— **改变了输出帧尺寸**。
+         * Media3 的规则是：一旦效果链改变了画面尺寸，必须再补一个 Presentation 把
+         * 输出重新映射到 surface；否则合成器拿到的帧尺寸和 surface 对不上，
+         * 表现就是"有声音、画面定住不动"（用户实测）。
+         *
+         * 现在这档只做同尺寸的处理（锐化 + 对比度 + 饱和度），帧尺寸不变、管线最稳。
+         * 超分（改尺寸）以后单独做，并且必须配 Presentation，不能像之前那样只挂 Resample。
          */
-        LanczosResample.scaleToFit(1920, 1080),
         SharpenEffect(0.20f),
         Contrast(0.08f),
         HslAdjustment.Builder().adjustSaturation(6f).build(),
