@@ -772,7 +772,14 @@ function MoviePlayerInner({
    */
   const [nativeFailed, setNativeFailed] = useState(false);
   const nativeSeen = useRef(0);
-  const nativeOn = qualityOn && !nativeFailed && enhanceAvailable();
+  /*
+   * PORTRAIT_ONLY_ENHANCE：增强视图只在**竖屏小窗**用。
+   *
+   * 全屏时 RN 的 Modal 会重建原生视图，Media3 的 GPU 特效管线在这个重建过程里
+   * 拿不到正确的 surface 尺寸（实测：全屏开增强 → 黑屏 + 画面错位 + 定格）。
+   * 与其继续赌，不如明确分工：小窗走增强，全屏走已验证稳定的 expo-video。
+   */
+  const nativeOn = qualityOn && !nativeFailed && !fullscreen && enhanceAvailable();
   useEffect(() => {
     if (!nativeOn) return;
     nativeSeen.current = 0;
