@@ -13,6 +13,23 @@ class XmEnhanceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("XmEnhance")
 
+    /**
+     * 画质增强播放视图：JS 侧用 requireNativeView('XmEnhance','EnhancePlayerView') 渲染。
+     * 属性：uri / enhanceLevel，事件：onProgress / onPlaybackState，方法：play / pause / seekTo / setRate。
+     */
+    View(EnhancePlayerView::class) {
+      Prop("uri") { view: EnhancePlayerView, uri: String? -> view.setUri(uri) }
+      Prop("enhanceLevel") { view: EnhancePlayerView, level: Int? -> view.setEnhanceLevel(level ?: 0) }
+      Events("onProgress", "onPlaybackState")
+
+      AsyncFunction("playNow") { view: EnhancePlayerView -> view.play() }
+      AsyncFunction("pauseNow") { view: EnhancePlayerView -> view.pause() }
+      AsyncFunction("seekToMs") { view: EnhancePlayerView, ms: Double -> view.seekTo(ms) }
+      AsyncFunction("setPlaybackRate") { view: EnhancePlayerView, rate: Float -> view.setRate(rate) }
+      AsyncFunction("currentPositionMs") { view: EnhancePlayerView -> view.positionMs() }
+      AsyncFunction("currentDurationMs") { view: EnhancePlayerView -> view.durationMs() }
+    }
+
     /** 这个设备是否支持 Media3 的 GPU 后处理（Android 都支持，保留给将来做机型白名单） */
     Function("isSupported") {
       android.os.Build.VERSION.SDK_INT >= 24
