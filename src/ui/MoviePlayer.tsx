@@ -750,6 +750,7 @@ function MoviePlayerInner({
   /* 控制条显隐：默认显示，4 秒无操作自动收起 */
   const confirm = useConfirm();
   const [qualityOn, setQualityOn] = useState(false);
+  const hasFrameRef = useRef(false);
   /*
    * NATIVE_IO（M2）：画质增强开启时，视频层换成原生 EnhancePlayer（Media3 + GPU 滤镜）。
    * 为了不改动 30 多处 player 引用，这里做一个"同接口适配器"：
@@ -1065,6 +1066,16 @@ function MoviePlayerInner({
         nativeState.current.durationMs = n.durationMs ?? 0;
         nativeState.current.playing = Boolean(n.playing);
         nativeSeen.current += 1;
+        /*
+         * NATIVE_HAS_FRAME：原生视图不会触发 expo-video 的 onFirstFrameRender，
+         * 所以 hasFrame 永远是 false → 加载转圈和"源太慢"的提示会盖在画面上
+         * （用户实测：开启增强后横屏一直转圈、竖屏一堆白字说源慢，其实画面在动）。
+         * 只要原生播放器上报了进度，就认为已经出画面。
+         */
+        if (!hasFrameRef.current) {
+          hasFrameRef.current = true;
+          setHasFrame(true);
+        }
       }}
     />
   ) : (
@@ -1205,7 +1216,8 @@ function MoviePlayerInner({
           />
         </View>
         {seekBubble()}
-        {!ready || !hasFrame ? (
+        {/* NATIVE_NO_LOADING：原生增强视图自己会出画面，别再盖一层转圈/源慢提示 */}
+        {!nativeOn && (!ready || !hasFrame) ? (
           <View style={styles.loading}>
             <ActivityIndicator color="#FFFFFF" />
             <Text style={[font.tiny, { color: 'rgba(255,255,255,0.75)', marginTop: 8 }]}>
@@ -1284,7 +1296,7 @@ function MoviePlayerInner({
               />
             </View>
             {seekBubble()}
-            {!hasFrame ? (
+            {!nativeOn && !hasFrame ? (
               <View style={styles.loading}>
                 <ActivityIndicator color="#FFFFFF" />
               </View>
