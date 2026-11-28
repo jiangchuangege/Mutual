@@ -29,6 +29,7 @@ import { color, font, radius } from './theme';
 import { surf } from './theme';
 import { setBackgroundVideoSuppressed } from './bgVideoGate';
 import { prefSet } from './prefsFile';
+import { EnhancePlayer, enhanceAvailable } from '../../modules/xm-enhance';
 import { useConfirm } from './components';
 
 /** 可选倍速（1 是原速） */
@@ -177,14 +178,14 @@ function MoviePlayerInner({
   const pendingSeekRef = useRef<number | null>(null);
   useEffect(() => {
     if (firstUrl.current === url) return;
-    const p = player as unknown as { currentTime?: number };
+    const p = P as unknown as { currentTime?: number };
     const keep = Math.max(0, Number(p?.currentTime ?? 0));
     resumeAtRef.current = keep > 1 ? keep - 1 : 0;
     pendingSeekRef.current = resumeAtRef.current;
     firstUrl.current = url;
     try {
       player.replace(source);
-      player.play();
+      P.play();
     } catch {
       /* 忽略：某些机型 replace 会抛，下一次自动重试 */
     }
@@ -213,7 +214,7 @@ function MoviePlayerInner({
    */
   useEffect(() => {
     try {
-      (player as unknown as { bufferOptions: unknown }).bufferOptions = {
+      (P as unknown as { bufferOptions: unknown }).bufferOptions = {
         preferredForwardBufferDuration: 45,
         minBufferForPlayback: 6,
         maxBufferBytes: 0,
@@ -227,7 +228,7 @@ function MoviePlayerInner({
   useEffect(() => {
     lastRateSeen.current = rate;
     try {
-      (player as unknown as { playbackRate: number }).playbackRate = rate;
+      (P as unknown as { playbackRate: number }).playbackRate = rate;
     } catch {
       // 某些平台不支持时忽略
     }
@@ -269,7 +270,7 @@ function MoviePlayerInner({
   useEffect(() => {
     const timer = setInterval(() => {
       try {
-        const p = player as unknown as { currentTime?: number; duration?: number; playing?: boolean };
+        const p = P as unknown as { currentTime?: number; duration?: number; playing?: boolean };
         const pos = p.currentTime ?? 0;
         const dur = p.duration ?? 0;
         const isPlaying = Boolean(p.playing);
@@ -285,7 +286,7 @@ function MoviePlayerInner({
          *   - 这个源 404/被墙：Source error。
          */
         try {
-          const st = String((player as unknown as { status?: string }).status ?? '');
+          const st = String((P as unknown as { status?: string }).status ?? '');
           if (st === 'error' && !errorShownRef.current) {
             errorShownRef.current = true;
             onErrorRef.current?.(
@@ -307,8 +308,8 @@ function MoviePlayerInner({
           pendingSeekRef.current = null;
           if (target > 1 && Math.abs(pos - target) > 1.5 && target < dur - 0.5) {
             try {
-              (player as unknown as { currentTime: number }).currentTime = target;
-              player.play();
+              (P as unknown as { currentTime: number }).currentTime = target;
+              P.play();
             } catch {
               /* 忽略 */
             }
@@ -377,7 +378,7 @@ function MoviePlayerInner({
         if (!sync) {
           if (hadSyncRef.current && isPlaying) {
             try {
-              player.pause();
+              P.pause();
             } catch {
               /* 忽略 */
             }
@@ -402,7 +403,7 @@ function MoviePlayerInner({
           notPlayableTicks.current += 1;
           if (notPlayableTicks.current >= 2 && isPlaying) {
             try {
-              player.pause();
+              P.pause();
             } catch {
               /* 忽略 */
             }
@@ -414,7 +415,7 @@ function MoviePlayerInner({
         if (sync.roomState === 'PREPARING' || sync.roomState === 'COUNTDOWN') {
           if (isPlaying) {
             try {
-              player.pause();
+              P.pause();
             } catch {
               /* 忽略 */
             }
@@ -469,14 +470,14 @@ function MoviePlayerInner({
         /* 播放/暂停：两边都跟标准走（包括主控自己） */
         if (sync.mediaState.action === 'play' && !isPlaying) {
           try {
-            player.play();
+            P.play();
           } catch {
             /* 忽略 */
           }
         }
         if (sync.mediaState.action === 'pause' && isPlaying) {
           try {
-            player.pause();
+            P.pause();
           } catch {
             /* 忽略 */
           }
@@ -530,7 +531,7 @@ function MoviePlayerInner({
                 pendingSeekRef.current = target;
               } else {
                 try {
-                  (player as unknown as { currentTime: number }).currentTime = target;
+                  (P as unknown as { currentTime: number }).currentTime = target;
                   setPosition(target);
                   setDrift(0);
                   lastAskRef.current = { target, at: Date.now() };
@@ -572,7 +573,7 @@ function MoviePlayerInner({
     // 画面重挂有可能会把播放状态丢掉，本来在播就补一次 play
     setTimeout(() => {
       try {
-        if (livePlaying.current) player.play();
+        if (livePlaying.current) P.play();
       } catch {
         // 忽略
       }
@@ -604,8 +605,8 @@ function MoviePlayerInner({
         sync.onRequestPlayPause?.(next);
         return;
       }
-      if (next) player.play();
-      else player.pause();
+      if (next) P.play();
+      else P.pause();
     } catch {
       onError?.('播放器操作失败');
     }
@@ -613,7 +614,7 @@ function MoviePlayerInner({
 
   const seekBy = (delta: number) => {
     try {
-      const p = player as unknown as { currentTime: number };
+      const p = P as unknown as { currentTime: number };
       p.currentTime = Math.max(0, (p.currentTime ?? 0) + delta);
     } catch {
       // 忽略
@@ -685,7 +686,7 @@ function MoviePlayerInner({
     const clamped = Math.max(0, Math.min(upper, target));
     const gap = Math.abs(clamped - livePos.current);
     try {
-      (player as unknown as { currentTime: number }).currentTime = clamped;
+      (P as unknown as { currentTime: number }).currentTime = clamped;
     } catch {
       onError?.('跳转失败，请再试一次');
       return;
@@ -749,6 +750,52 @@ function MoviePlayerInner({
   /* 控制条显隐：默认显示，4 秒无操作自动收起 */
   const confirm = useConfirm();
   const [qualityOn, setQualityOn] = useState(false);
+  /*
+   * NATIVE_IO（M2）：画质增强开启时，视频层换成原生 EnhancePlayer（Media3 + GPU 滤镜）。
+   * 为了不改动 30 多处 player 引用，这里做一个"同接口适配器"：
+   *   io.currentTime / io.duration / io.playing / io.play() / io.pause()
+   * 增强关闭时 io 就是原来的 expo-video 实例，行为零变化。
+   */
+  const nativeRef = useRef<{
+    play: () => Promise<void>;
+    pause: () => Promise<void>;
+    seekToMs: (ms: number) => Promise<void>;
+    setRate: (rate: number) => Promise<void>;
+    positionMs: () => Promise<number>;
+  } | null>(null);
+  const nativeState = useRef({ positionMs: 0, durationMs: 0, playing: false });
+  const nativeOn = qualityOn && enhanceAvailable();
+  /** 同接口适配器：增强开=原生视图，增强关=expo-video（行为零变化） */
+  const io = nativeOn
+    ? {
+        get currentTime() {
+          return nativeState.current.positionMs / 1000;
+        },
+        set currentTime(v: number) {
+          void nativeRef.current?.seekToMs(Math.max(0, v) * 1000);
+        },
+        get duration() {
+          return nativeState.current.durationMs / 1000;
+        },
+        get playing() {
+          return nativeState.current.playing;
+        },
+        play() {
+          void nativeRef.current?.play();
+        },
+        pause() {
+          void nativeRef.current?.pause();
+        },
+      }
+    : null;
+  /** 当前生效的播放器：增强开=原生视图，增强关=expo-video */
+  const P = (nativeOn && io ? io : player) as unknown as {
+    currentTime?: number;
+    duration?: number;
+    playing?: boolean;
+    play: () => void;
+    pause: () => void;
+  };
   const [uiVisible, setUiVisible] = useState(true);
   const uiTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearUiTimer = () => {
@@ -836,10 +883,10 @@ function MoviePlayerInner({
     setSyncStuck(false);
     const target = computeTargetPosition(sync.mediaState, serverNowNow());
     try {
-      (player as unknown as { currentTime: number }).currentTime = Math.max(0, target);
+      (P as unknown as { currentTime: number }).currentTime = Math.max(0, target);
       setDrift(0);
-      if (sync.mediaState.action === 'play' && !player.playing) player.play();
-      if (sync.mediaState.action === 'pause' && player.playing) player.pause();
+      if (sync.mediaState.action === 'play' && !P.playing) P.play();
+      if (sync.mediaState.action === 'pause' && P.playing) P.pause();
     } catch {
       onError?.('对齐进度失败，请重试');
       return;
@@ -952,7 +999,7 @@ function MoviePlayerInner({
               setRateSheet(false);
               onRateChange?.(r);
               try {
-                (player as unknown as { playbackRate: number }).playbackRate = r;
+                (P as unknown as { playbackRate: number }).playbackRate = r;
               } catch {
                 // 忽略
               }
@@ -976,7 +1023,24 @@ function MoviePlayerInner({
     </View>
   );
 
-  const videoNode = (full: boolean) => (
+  const videoNode = (full: boolean) => nativeOn ? (
+    /* NATIVE_VIEW_NODE：画质增强开启 → 原生 Media3 视图（GPU 锐化/对比度） */
+    <EnhancePlayer
+      ref={(r: unknown) => {
+        nativeRef.current = r as typeof nativeRef.current;
+      }}
+      style={full ? styles.videoFull : styles.video}
+      uri={url}
+      enhanceLevel={qualityOn ? 2 : 0}
+      onProgress={(e) => {
+        const n = e?.nativeEvent;
+        if (!n) return;
+        nativeState.current.positionMs = n.positionMs ?? 0;
+        nativeState.current.durationMs = n.durationMs ?? 0;
+        nativeState.current.playing = Boolean(n.playing);
+      }}
+    />
+  ) : (
     <VideoView
       key={full ? `full-${fullKey}` : `inline-${videoKey}`}
       player={player}
