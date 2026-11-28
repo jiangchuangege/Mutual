@@ -28,6 +28,8 @@ import type { MediaState } from '../core/types';
 import { color, font, radius } from './theme';
 import { surf } from './theme';
 import { setBackgroundVideoSuppressed } from './bgVideoGate';
+import { prefSet } from './prefsFile';
+import { useConfirm } from './components';
 
 /** 可选倍速（1 是原速） */
 export const PLAYBACK_RATES = [1, 1.25, 1.5, 2, 3] as const;
@@ -204,6 +206,23 @@ function MoviePlayerInner({
   const lastBeat = useRef(0);
   const lastRateSeen = useRef(rate);
 
+  /*
+   * ANTI_STALL_BUFFER：采集站只有 300~480kbps、抖动还大。ExoPlayer 默认只缓冲
+   * 20 秒、起播只要 2 秒就开播，网一抖就卡。把"起播前先攒够"和"前向缓冲"都调大，
+   * 用多一点起播等待换连续播放，这是"自己看也老卡"最直接的解法。
+   */
+  useEffect(() => {
+    try {
+      (player as unknown as { bufferOptions: unknown }).bufferOptions = {
+        preferredForwardBufferDuration: 45,
+        minBufferForPlayback: 6,
+        maxBufferBytes: 0,
+      };
+    } catch {
+      /* 平台不支持就算了 */
+    }
+  }, [player]);
+
   // 倍速：服务端是权威，变了就跟着改
   useEffect(() => {
     lastRateSeen.current = rate;
@@ -242,7 +261,9 @@ function MoviePlayerInner({
   const lastStallAt = useRef(0);
   const onStallRef = useRef(onStall);
   const onErrorRef = useRef(onError);
+  const onToastRef = useRef<((t: string) => void) | null>(null);
   onErrorRef.current = onError;
+  onToastRef.current = (t: string) => onError?.(t);
   const errorShownRef = useRef(false);
   onStallRef.current = onStall;
   useEffect(() => {
@@ -726,6 +747,8 @@ function MoviePlayerInner({
    * 所以：单击切换显隐；控制条出现后 4 秒不再动就自动收起（暂停时保持显示）。
    */
   /* 控制条显隐：默认显示，4 秒无操作自动收起 */
+  const confirm = useConfirm();
+  const [qualityOn, setQualityOn] = useState(false);
   const [uiVisible, setUiVisible] = useState(true);
   const uiTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearUiTimer = () => {
@@ -879,6 +902,36 @@ function MoviePlayerInner({
         {sourceSwitcher ? (
           <Pressable onPress={() => { bumpUi(); sourceSwitcher.onPress(); }} style={styles.chipBtn}>
             <Text style={styles.chipBtnText}>⇄ {sourceSwitcher.label}</Text>
+          </Pressable>
+        ) : null}
+        {/* QUALITY_CHIP：画质增强开关（全屏时在最右边，位置按用户要求） */}
+        {full ? (
+          <Pressable
+            onPress={() => {
+              bumpUi();
+              /* QUALITY_WARN：开启前先说清楚代价，用户点「继续」才真的开 */
+              if (qualityOn) {
+                setQualityOn(false);
+                void prefSet('video_quality_boost', '0');
+                onToastRef.current?.('画质增强：已关闭');
+                return;
+              }
+              void confirm({
+                title: '开启画质增强？',
+                message:
+                  '会实时把画面锐化 / 超分，观感更清晰，但代价是：\n· 手机明显发烫\n· 更耗电（大约多 10~20%）\n· 老机型可能掉帧\n\n要不要继续？',
+                icon: '✨',
+                confirmText: '继续',
+              }).then((ok) => {
+                if (!ok) return;
+                setQualityOn(true);
+                void prefSet('video_quality_boost', '1');
+                onToastRef.current?.('画质增强：已开启（画面会更锐，注意发热）');
+              });
+            }}
+            style={[styles.chipBtn, qualityOn ? styles.chipBtnOn : null]}
+          >
+            <Text style={styles.chipBtnText}>{qualityOn ? '✨ 画质 开' : '✨ 画质 关'}</Text>
           </Pressable>
         ) : null}
         <Pressable onPress={() => { bumpUi(); if (full) void exitFullscreen(); else void enterFullscreen(); }} style={styles.chipBtn}>
@@ -1438,6 +1491,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',
   },
+  chipBtnOn: { backgroundColor: 'rgba(120,220,255,0.22)', borderColor: 'rgba(120,220,255,0.55)' },
   chipBtnText: { fontSize: 10.5, fontWeight: '700', color: 'rgba(255,255,255,0.88)', letterSpacing: 0.2 },
   progressTrack: {
     height: 5,
