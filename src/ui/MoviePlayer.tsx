@@ -28,7 +28,7 @@ import type { MediaState } from '../core/types';
 import { color, font, radius } from './theme';
 import { surf } from './theme';
 import { setBackgroundVideoSuppressed } from './bgVideoGate';
-import { prefSet } from './prefsFile';
+import { prefGet, prefSet } from './prefsFile';
 import { EnhancePlayer, enhanceAvailable } from '../../modules/xm-enhance';
 import { useConfirm } from './components';
 
@@ -764,7 +764,33 @@ function MoviePlayerInner({
     positionMs: () => Promise<number>;
   } | null>(null);
   const nativeState = useRef({ positionMs: 0, durationMs: 0, playing: false });
-  const nativeOn = qualityOn && enhanceAvailable();
+  /**
+   * NATIVE_FALLBACK：原生增强视图万一没起来（模块缺失 / 该机型 GPU 不支持 / 纹理挂不上），
+   * 界面会变成一块黑。这里做兜底：4 秒内没收到任何进度事件就自动切回 expo-video，
+   * 并提示一次。宁可没有增强，也不能让你看黑屏。
+   */
+  const [nativeFailed, setNativeFailed] = useState(false);
+  const nativeSeen = useRef(0);
+  const nativeOn = qualityOn && !nativeFailed && enhanceAvailable();
+  useEffect(() => {
+    if (!nativeOn) return;
+    nativeSeen.current = 0;
+    const timer = setTimeout(() => {
+      if (nativeSeen.current === 0) {
+        setNativeFailed(true);
+        setQualityOn(false);
+        onToastRef.current?.('画质增强在这台设备上没起来，已自动切回原播放器');
+      }
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [nativeOn]);
+
+  /* 记住上次的画质增强选择（下次进来自动恢复，不需要再点） */
+  useEffect(() => {
+    void prefGet('video_quality_boost').then((v) => {
+      if (v === '1') setQualityOn(true);
+    });
+  }, []);
   /** 同接口适配器：增强开=原生视图，增强关=expo-video（行为零变化） */
   const io = nativeOn
     ? {
@@ -1038,6 +1064,7 @@ function MoviePlayerInner({
         nativeState.current.positionMs = n.positionMs ?? 0;
         nativeState.current.durationMs = n.durationMs ?? 0;
         nativeState.current.playing = Boolean(n.playing);
+        nativeSeen.current += 1;
       }}
     />
   ) : (
