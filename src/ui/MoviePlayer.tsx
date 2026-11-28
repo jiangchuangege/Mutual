@@ -779,7 +779,8 @@ function MoviePlayerInner({
    * 拿不到正确的 surface 尺寸（实测：全屏开增强 → 黑屏 + 画面错位 + 定格）。
    * 与其继续赌，不如明确分工：小窗走增强，全屏走已验证稳定的 expo-video。
    */
-  const nativeOn = qualityOn && !nativeFailed && !fullscreen && enhanceAvailable();
+  /* 只有横屏（全屏）才走原生增强；竖屏用原播放器（用户要求） */
+  const nativeOn = qualityOn && !nativeFailed && fullscreen && enhanceAvailable();
   useEffect(() => {
     if (!nativeOn) return;
     nativeSeen.current = 0;

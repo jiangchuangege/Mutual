@@ -35,6 +35,8 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
   private var currentUri: String? = null
   /** AUTO_DEGRADE：连续缓冲计数（卡太久就自动降档） */
   private var bufferTicks = 0
+  /** DEFER_EFFECTS：首帧渲染出来之前不挂滤镜，挂早了会让画面定格 */
+  private var renderedOnce = false
 
   /** 播放进度（毫秒）上报，JS 侧据此做"镜头同步" */
   private val onProgress by EventDispatcher()
@@ -60,7 +62,8 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
     ensurePlayer()
     player?.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
     player?.prepare()
-    applyEffects()
+    // 滤镜等首帧出来再挂（见 DEFER_EFFECTS）
+
   }
 
   fun setEnhanceLevel(next: Int) {
@@ -77,6 +80,7 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
       player = null
       
       currentUri = null
+      renderedOnce = false
       if (uri != null) setUri(uri)
     } catch (err: Throwable) {
       applyEffects()
@@ -111,6 +115,7 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
    */
   private fun applyEffects() {
     val exo = player ?: return
+    if (!renderedOnce) return
     val effects: List<androidx.media3.common.Effect> = when (level) {
       0 -> emptyList()
       1 -> listOf(
@@ -160,6 +165,16 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
     exo.addListener(object : androidx.media3.common.Player.Listener {
       override fun onPlaybackStateChanged(state: Int) {
         onPlaybackState(mapOf("state" to state, "playing" to exo.isPlaying))
+      }
+
+      /*
+       * DEFER_EFFECTS：首帧渲染成功之后再挂 GPU 滤镜。
+       * 实测在"全屏 Modal 新建视图"这个场景下，prepare 阶段就挂滤镜会让输出帧
+       * 与 surface 对不上 → 黑屏/错位/定格；等真正渲染出第一帧再挂就稳。
+       */
+      override fun onRenderedFirstFrame() {
+        renderedOnce = true
+        applyEffects()
       }
     })
   }
