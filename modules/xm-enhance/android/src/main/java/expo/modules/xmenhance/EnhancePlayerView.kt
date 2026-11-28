@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.View
 import androidx.media3.common.MediaItem
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.LanczosResample
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -34,6 +35,8 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
   private var player: ExoPlayer? = null
   private var level = 0
   private var currentUri: String? = null
+  /** AUTO_DEGRADE：连续缓冲计数（卡太久就自动降档） */
+  private var bufferTicks = 0
 
   /** 播放进度（毫秒）上报，JS 侧据此做"镜头同步" */
   private val onProgress by EventDispatcher()
@@ -98,6 +101,12 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
         HslAdjustment.Builder().adjustSaturation(3f).build(),
       )
       else -> listOf(
+        /*
+         * M3：先 Lanczos 重采样到 1080p —— 用带负瓣的 Lanczos 核做上采样，
+         * 边缘比系统默认的双线性硬，观感就是"变大也变清"（这就是各家说的超分第一步）。
+         * 源本来就是 1080p 时它是 no-op，不浪费性能。
+         */
+        LanczosResample.scaleToFit(1920, 1080),
         SharpenEffect(0.20f),
         Contrast(0.08f),
         HslAdjustment.Builder().adjustSaturation(6f).build(),
@@ -139,6 +148,17 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
       override fun run() {
         val exo = player
         if (exo != null) {
+          /* AUTO_DEGRADE：一直缓冲就降一档（2→1→0），画质让位给流畅 */
+          if (exo.playbackState == androidx.media3.common.Player.STATE_BUFFERING && exo.playWhenReady) {
+            bufferTicks += 1
+            if (bufferTicks >= 6 && level > 0) {
+              bufferTicks = 0
+              setEnhanceLevel(level - 1)
+              onPlaybackState(mapOf("state" to exo.playbackState, "playing" to exo.isPlaying, "degraded" to level))
+            }
+          } else if (exo.isPlaying) {
+            bufferTicks = 0
+          }
           onProgress(
             mapOf(
               "positionMs" to exo.currentPosition.toDouble(),
