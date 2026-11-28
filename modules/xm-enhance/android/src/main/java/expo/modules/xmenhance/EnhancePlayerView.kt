@@ -91,11 +91,16 @@ class EnhancePlayerView(context: Context, appContext: AppContext) : ExpoView(con
    */
   private fun applyEffects() {
     val exo = player ?: return
-    val effects = when (level) {
+    val effects: List<androidx.media3.common.Effect> = when (level) {
       0 -> emptyList()
+      1 -> listOf(
+        SharpenEffect(0.12f),
+        HslAdjustment.Builder().adjustSaturation(3f).build(),
+      )
       else -> listOf(
-        Contrast(if (level >= 2) 0.08f else 0.04f),
-        HslAdjustment.Builder().adjustSaturation(if (level >= 2) 6f else 3f).build(),
+        SharpenEffect(0.20f),
+        Contrast(0.08f),
+        HslAdjustment.Builder().adjustSaturation(6f).build(),
       )
     }
     try {
