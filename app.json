@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mutual",
     "slug": "twospace",
-    "version": "3.14.43",
+    "version": "3.14.44",
     "orientation": "portrait",
     "scheme": "twospace",
     "icon": "./assets/icon.png",
@@ -22,7 +22,7 @@
       "predictiveBackGestureEnabled": false,
       "edgeToEdgeEnabled": true,
       "package": "com.twospace.app",
-      "versionCode": 31443,
+      "versionCode": 31444,
       "permissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.INTERNET"

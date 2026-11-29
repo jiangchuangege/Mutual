@@ -1147,19 +1147,27 @@ export default function RoomScreen() {
               <Pressable onPress={() => onSeek(-10)} style={({ pressed }) => [styles.skipBtn, pressed ? { opacity: 0.6 } : null]}>
                 <Text style={styles.skipInk}>−10s</Text>
               </Pressable>
-              <Pressable onPress={onPressPlayPause} style={({ pressed }) => [styles.playBtnShadow, pressed ? { opacity: 0.9 } : null]}>
+              {/* NO_ACCIDENT_PAUSE: 这颗大按钮原来是暂停键，手指在内容区一点就误触暂停。
+                  播放/暂停放在播放器里的圆钮上，这里换成不会误触的同步按钮。 */}
+              <Pressable
+                onPress={() => {
+                  if (isLeader) {
+                    toast.show('你已经在这里了，TA 会跟着你');
+                    return;
+                  }
+                  /* 房间里的「跟到 TA 的进度」：把我的播放器对齐到服务端时间轴 */
+                  onSeek(0);
+                }}
+                style={({ pressed }) => [styles.playBtnShadow, pressed ? { opacity: 0.9 } : null]}
+              >
                 <LinearGradient
                   colors={['#F2A085', '#E8836B', '#D4715A']}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.playBtn}
                 >
-                  <Text style={styles.playBtnInk}>
-                    {room.mediaState.action === 'play' ? '⏸' : '▶'}
-                  </Text>
-                  <Text style={styles.playBtnLabel}>
-                    {room.mediaState.action === 'play' ? '暂停一下' : '和你一起播'}
-                  </Text>
+                  <Text style={styles.playBtnInk}>⇄</Text>
+                  <Text style={styles.playBtnLabel}>{isLeader ? 'TA 跟着你' : '跟到 TA 的进度'}</Text>
                 </LinearGradient>
               </Pressable>
               <Pressable onPress={() => onSeek(10)} style={({ pressed }) => [styles.skipBtn, pressed ? { opacity: 0.6 } : null]}>
