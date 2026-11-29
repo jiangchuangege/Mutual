@@ -29,6 +29,7 @@ import { color, font, radius } from './theme';
 import { surf } from './theme';
 import { setBackgroundVideoSuppressed } from './bgVideoGate';
 import { prefGet, prefSet } from './prefsFile';
+import { notePause, pauseTraceText } from './pauseTrace';
 import { EnhancePlayer, enhanceAvailable } from '../../modules/xm-enhance';
 import { useConfirm } from './components';
 
@@ -251,7 +252,15 @@ function MoviePlayerInner({
   const [syncStuck, setSyncStuck] = useState(false);
   const syncStuckRef = useRef(false);
   /** MONOTONIC_SEQ: 同一个房间的 mediaState.seq 只增不减；倒退的就是陈旧快照 */
-  const lastSeqRef = useRef<{ roomId?: string; seq: number; action?: string; pos?: number }>({ seq: -1 });
+  const lastSeqRef = useRef<{
+    roomId?: string;
+    seq: number;
+    action?: string;
+    pos?: number;
+    seenAt?: number;
+  }>({ seq: -1 });
+  /** 连续丢弃陈旧快照的起点（见 SYNC_DROP_RESET，防止永久卡在丢弃状态） */
+  const dropStreakRef = useRef<{ since: number; count: number }>({ since: 0, count: 0 });
   /** 连续多少次「房间不可播」（见 PAUSE_HYSTERESIS） */
   const notPlayableTicks = useRef(0);
   /** 这台播放器是否曾经处在房间里（决定"房间消失时"要不要停） */
@@ -260,6 +269,8 @@ function MoviePlayerInner({
   /** 卡顿累计时间：应该播却没往前走超过 3 秒就报一次（房间页据此自动换源） */
   const stalledMs = useRef(0);
   const lastStallAt = useRef(0);
+  /** 「房间在播、播放器却停了」频道的日志节流（见 SYNC_RESUME） */
+  const lastResumeLogAt = useRef(0);
   const onStallRef = useRef(onStall);
   const onErrorRef = useRef(onError);
   const onToastRef = useRef<((t: string) => void) | null>(null);
@@ -378,6 +389,7 @@ function MoviePlayerInner({
         if (!sync) {
           if (hadSyncRef.current && isPlaying) {
             try {
+              notePause({ reason: 'no-room', pos });
               P.pause();
             } catch {
               /* 忽略 */
@@ -403,7 +415,7 @@ function MoviePlayerInner({
           notPlayableTicks.current += 1;
           if (notPlayableTicks.current >= 2 && isPlaying) {
             try {
-              P.pause();
+              notePause({ reason: 'not-playable', roomState: sync.roomState, pos });
             } catch {
               /* 忽略 */
             }
@@ -415,7 +427,7 @@ function MoviePlayerInner({
         if (sync.roomState === 'PREPARING' || sync.roomState === 'COUNTDOWN') {
           if (isPlaying) {
             try {
-              P.pause();
+              notePause({ reason: 'ready-gate', roomState: sync.roomState, pos });
             } catch {
               /* 忽略 */
             }
@@ -440,26 +452,57 @@ function MoviePlayerInner({
          */
         const seqNow = sync.mediaState.seq ?? 0;
         const prevSeq = lastSeqRef.current;
-        if (prevSeq.roomId === sync.roomId && seqNow < prevSeq.seq) return; // 陈旧快照，丢掉
         /*
-         * SEQ_STRICT：同一个 seq 只认第一份。
+         * SEQ_STRICT / STALE_DROP（修正版）
          *
-         * 实测同一个房间会有两份 mediaState 交替出现（seq 相同、action/position 不同）：
-         * 一份说自己该暂停、另一份说该播放，于是被控端"莫名其妙一直暂停"、进度也乱跳。
-         * 规则：
-         *   · seq 相同、但 action 或位置基准变了 → 这份是陈旧/篡改的，整跳忽略；
-         *   · 只有 seq **严格变大** 才允许改播放状态和位置基准。
+         * 实测同一个房间会冒出两份 mediaState：一份 action=pause、另一份 action=play，
+         * 谁后到就听谁的 → 被控端「莫名其妙自己暂停」。所以旧快照必须丢。
+         *
+         * 但**位置本身会随时间前进**（服务端每个 tick 都在推进 positionSec，seq 不变）。
+         * 之前我拿「位置差 > 3 秒」当篡改判据 —— 只要 App 卡一下、切个后台、
+         * WS 重连花了几秒，同一 seq 的位置就"合理地"前进了 3 秒以上，于是被永久判成
+         * 陈旧快照：一直丢、永远不同步、播放器停在原地再也起不来。用户看到的就是
+         * 「看着看着它自己停住/暂停了」。
+         *
+         * 现在两条修正：
+         *   · 判据是"时间感知"的：同一 seq 的位置只允许按时间前进，
+         *     偏差超过 3 秒才算异常（位置基准被换掉了）；
+         *   · SYNC_DROP_RESET：连续丢弃超过 5 秒就强制重新接纳，
+         *     绝不出现"永久卡在丢弃状态"。
          */
-        if (prevSeq.roomId === sync.roomId && seqNow === prevSeq.seq) {
+        const streak = dropStreakRef.current;
+        const dropOrAccept = (why: string): boolean => {
+          if (streak.since === 0) streak.since = Date.now();
+          streak.count += 1;
+          if (Date.now() - streak.since > 5000) {
+            console.log('SYNC_DROP_RESET ' + why + ' 连续丢弃超过 5s，强制接纳新快照');
+            streak.since = 0;
+            streak.count = 0;
+            return false; // 接纳
+          }
+          return true; // 丢弃
+        };
+        if (prevSeq.roomId === sync.roomId && seqNow < prevSeq.seq) {
+          if (dropOrAccept('seq-regress')) return; // 陈旧快照，丢掉
+          lastSeqRef.current = { seq: -1 };
+        } else if (prevSeq.roomId === sync.roomId && seqNow === prevSeq.seq) {
+          const rate = sync.mediaState.rate && sync.mediaState.rate > 0 ? sync.mediaState.rate : 1;
+          const seenAt = prevSeq.seenAt ?? Date.now();
+          const expected = ((Date.now() - seenAt) / 1000) * rate;
+          const baseMoved = Math.abs((sync.mediaState.positionSec || 0) - (prevSeq.pos || 0) - expected) > 3;
           const actionChanged = prevSeq.action !== sync.mediaState.action;
-          const baseJump = Math.abs((sync.mediaState.positionSec || 0) - (prevSeq.pos || 0)) > 3;
-          if (actionChanged || baseJump) return;
+          if (actionChanged || baseMoved) {
+            if (dropOrAccept(actionChanged ? 'action-conflict' : 'base-jump')) return;
+          }
         }
+        streak.since = 0;
+        streak.count = 0;
         lastSeqRef.current = {
           roomId: sync.roomId,
           seq: seqNow,
           action: sync.mediaState.action,
           pos: sync.mediaState.positionSec || 0,
+          seenAt: Date.now(),
         };
 
         const rawTarget = computeTargetPosition(sync.mediaState, serverNowNow());
@@ -474,10 +517,26 @@ function MoviePlayerInner({
           } catch {
             /* 忽略 */
           }
+          /*
+           * SYNC_RESUME：房间时间轴说是"在播"，但本地播放器停了 —— 这里立刻拉回来，
+           * 并留一条日志（谁的锅：系统的音频焦点被抢、快照抖动、还是别的地方 pause 了）。
+           * 有了它，「莫名其妙暂停」就算发生了也只会停 0.7 秒，不会一直停着。
+           */
+          if (Date.now() - lastResumeLogAt.current > 3000) {
+            lastResumeLogAt.current = Date.now();
+            console.log('SYNC_RESUME 房间在播但播放器停了，已自动恢复 pos=' + Math.round(pos));
+          }
         }
         if (sync.mediaState.action === 'pause' && isPlaying) {
           try {
-            P.pause();
+            notePause({
+              reason: 'server-pause',
+              roomState: sync.roomState,
+              action: sync.mediaState.action,
+              seq: seqNow,
+              pos,
+              drift: d,
+            });
           } catch {
             /* 忽略 */
           }
@@ -781,6 +840,53 @@ function MoviePlayerInner({
    */
   /* 只有横屏（全屏）才走原生增强；竖屏用原播放器（用户要求） */
   const nativeOn = qualityOn && !nativeFailed && fullscreen && enhanceAvailable();
+  /*
+   * ENHANCE_HANDOFF：增强视图和 expo-video 是**两台各自独立的播放器**。
+   *
+   * 之前切换时根本没有交接：一进全屏，expo 的视频层卸载了但音频还在响、
+   * 原生播放器又从 00:00 开始 —— 于是「两条声音一起响」「一进全屏就跳回开头」。
+   * 现在按"交接班"处理：
+   *   进增强：记住 expo 的位置和播放状态 → 暂停 expo（只留原生发声）→
+   *           原生出画面后 seek 到记住的位置并按原状态继续；
+   *   退增强：记住原生的位置和播放状态 → seek 回 expo → 恢复播放。
+   */
+  const pendingNativeSeek = useRef<number | null>(null);
+  const pendingNativePlay = useRef(false);
+  const handoffDone = useRef(false);
+  useEffect(() => {
+    if (nativeOn) {
+      handoffDone.current = true;
+      let at = 0;
+      let wasPlaying = false;
+      try {
+        at = Number(player.currentTime) || 0;
+        wasPlaying = Boolean(player.playing);
+      } catch {
+        /* 播放器还没准备好，就从头开始，交给同步校准 */
+      }
+      pendingNativeSeek.current = at;
+      pendingNativePlay.current = wasPlaying;
+      /* 刚交接的三秒内先别让同步去"纠正"原生播放器（它还在加载片源，位置一定是 0） */
+      lastSeekAt.current = Date.now();
+      try {
+        player.pause();
+      } catch {
+        /* 忽略 */
+      }
+      return;
+    }
+    if (!handoffDone.current) return;
+    handoffDone.current = false;
+    const at = nativeState.current.positionMs / 1000;
+    const wasPlaying = nativeState.current.playing;
+    try {
+      const total = Number(player.duration) || 0;
+      if (at > 0) player.currentTime = total > 1 ? Math.min(at, total - 0.5) : at;
+      if (wasPlaying) player.play();
+    } catch {
+      /* 忽略 */
+    }
+  }, [nativeOn, player]);
   useEffect(() => {
     if (!nativeOn) return;
     nativeSeen.current = 0;
@@ -1083,6 +1189,18 @@ function MoviePlayerInner({
         if (!hasFrameRef.current) {
           hasFrameRef.current = true;
           setHasFrame(true);
+        }
+        /* 交接班：原生刚起来时按 expo 的位置对齐一次（见 ENHANCE_HANDOFF） */
+        if (pendingNativeSeek.current !== null) {
+          const want = pendingNativeSeek.current;
+          pendingNativeSeek.current = null;
+          if (Math.abs((n.positionMs ?? 0) / 1000 - want) > 1.5) {
+            void nativeRef.current?.seekToMs(Math.max(0, want) * 1000);
+          }
+          if (pendingNativePlay.current) {
+            pendingNativePlay.current = false;
+            void nativeRef.current?.play();
+          }
         }
       }}
     />

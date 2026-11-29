@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { setRoomDebug } from '../ui/roomDebug';
+import { pauseTraceText } from '../ui/pauseTrace';
 
 /**
  * 房间标题里常带集名（"不着边际的你 第01集"），而采集站里的片名是"不着边际的你"。
@@ -423,7 +424,9 @@ export default function RoomScreen() {
         ' | 已试=' +
         stuckTriesRef.current +
         ' | pos=' +
-        device.player.positionSec.toFixed(1),
+        device.player.positionSec.toFixed(1) +
+        ' | ' +
+        pauseTraceText(),
     );  } catch {
     /* 调试读数失败不影响播放 */
   }
@@ -1148,15 +1151,16 @@ export default function RoomScreen() {
                 <Text style={styles.skipInk}>−10s</Text>
               </Pressable>
               {/* NO_ACCIDENT_PAUSE: 这颗大按钮原来是暂停键，手指在内容区一点就误触暂停。
-                  播放/暂停放在播放器里的圆钮上，这里换成不会误触的同步按钮。 */}
+                  播放/暂停放在播放器里的圆钮上，这里换成"同步状态"按钮（点了只报读数，
+                  不会改任何状态，误触也没有任何后果）。 */}
               <Pressable
                 onPress={() => {
-                  if (isLeader) {
-                    toast.show('你已经在这里了，TA 会跟着你');
-                    return;
-                  }
-                  /* 房间里的「跟到 TA 的进度」：把我的播放器对齐到服务端时间轴 */
-                  onSeek(0);
+                  const d = Math.abs(m.drift);
+                  toast.show(
+                    isLeader
+                      ? `TA 跟着你的时间轴跑，现在偏差 ${d.toFixed(1)} 秒`
+                      : `我会自动跟住 TA 的进度，现在偏差 ${d.toFixed(1)} 秒`,
+                  );
                 }}
                 style={({ pressed }) => [styles.playBtnShadow, pressed ? { opacity: 0.9 } : null]}
               >
@@ -1167,7 +1171,7 @@ export default function RoomScreen() {
                   style={styles.playBtn}
                 >
                   <Text style={styles.playBtnInk}>⇄</Text>
-                  <Text style={styles.playBtnLabel}>{isLeader ? 'TA 跟着你' : '跟到 TA 的进度'}</Text>
+                  <Text style={styles.playBtnLabel}>{isLeader ? 'TA 跟着你' : '跟 TA 同步'}</Text>
                 </LinearGradient>
               </Pressable>
               <Pressable onPress={() => onSeek(10)} style={({ pressed }) => [styles.skipBtn, pressed ? { opacity: 0.6 } : null]}>
