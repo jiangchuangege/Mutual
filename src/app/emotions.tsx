@@ -432,7 +432,8 @@ export default function EmotionsScreen() {
             icon="✏️"
             text="日记不能撤回，但可以改错别字；你只能改自己那一段，对方的段落动不了。"
           />
-          <Field label="我的段落" value={diaryEditText} onChangeText={setDiaryEditText} multiline maxLength={500} />
+          {/* DIARY_NO_LIMIT：这里原来 maxLength={500}，改字都会被硬截断；现在不限字数 */}
+          <Field label="我的段落" value={diaryEditText} onChangeText={setDiaryEditText} multiline />
           <Btn
             title="保存修改"
             onPress={() => {

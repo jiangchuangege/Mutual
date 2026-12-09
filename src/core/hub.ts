@@ -240,6 +240,12 @@ type WeddingPlanLike = {
   dates: string[];
 };
 
+/**
+ * 日记的字数上限（见 addDiaryEntry 的 DIARY_NO_LIMIT）。
+ * 不再截断，只挡"明显异常"的超长内容：5 万字，正常日记永远碰不到。
+ */
+const DIARY_MAX_CHARS = 50_000;
+
 /** 4.2 每日一问题库（按天轮换） */
 const DAILY_QUESTIONS = [
   '今天最想被怎样关心？',
@@ -3647,8 +3653,17 @@ export class Hub {
     return ok(null);
   }
 
+  /*
+   * DIARY_NO_LIMIT：日记**不再截断**。
+   *
+   * 以前这里写的是 `text.trim().slice(0, 500)` —— 用户写了长日记被**静默砍到 500 字**，
+   * 界面上看不出来，等发现已经写不回来了（用户实测：两篇日记都正好 500 字）。
+   * 现在：想写多长写多长；只有在超过 5 万字这种明显异常时才明确拒绝（而不是偷偷砍掉），
+   * 免得一条日记把整个空间的同步包撑爆。
+   */
   addDiaryEntry(byRole: Role, text: string): Result<DiaryEntry> {
     if (!text.trim()) return fail('写点什么');
+    if (text.trim().length > DIARY_MAX_CHARS) return fail('这篇太长了（超过 5 万字），分几篇写吧');
     const day = todayISO(this.now());
     const existing = this.state.diary.find(
       (d) => d.body[byRole] === undefined && todayISO(d.createdAt) === day,
@@ -3666,7 +3681,7 @@ export class Hub {
       };
       this.state.diary.unshift(entry);
     }
-    entry.body[byRole] = text.trim().slice(0, 500);
+    entry.body[byRole] = text.trim();
     entry.updatedAt = this.now();
     // 日记的标题就用正文开头那几个字（提示框里「TA 新增了日记「今天……」」）
     this.logActivity(byRole, 'add', 'diary', '日记', text.trim().slice(0, 18));
@@ -3683,7 +3698,8 @@ export class Hub {
     if (!entry) return fail('这篇日记不存在');
     if (entry.body[byRole] === undefined) return fail('这篇文章里没有你的段落');
     if (!text.trim()) return fail('内容不能为空（要删就保留原文）');
-    entry.body[byRole] = text.trim().slice(0, 500);
+    if (text.trim().length > DIARY_MAX_CHARS) return fail('这篇太长了（超过 5 万字），分几篇写吧');
+    entry.body[byRole] = text.trim();
     entry.updatedAt = this.now();
     entry.editedAt = { ...entry.editedAt, [byRole]: this.now() };
     this.logActivity(byRole, 'update', 'diary', '日记', text.trim().slice(0, 18));
